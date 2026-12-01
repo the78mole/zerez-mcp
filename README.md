@@ -84,11 +84,11 @@ pytest -m live    # gegen das echte Backend
 ## Release auf PyPI
 
 Veröffentlicht wird per GitHub Actions mit PyPI *Trusted Publishing*
-(`.github/workflows/publish.yml`), ohne API-Token im Repo:
+(`.github/workflows/pypi.yml`), ohne API-Token im Repo:
 
 1. Einmalig auf <https://pypi.org/manage/account/publishing/> einen *pending publisher*
    anlegen: Projekt `zerez-client`, Owner `the78mole`, Repo `zerez-mcp`,
-   Workflow `publish.yml`, Environment `pypi`.
+   Workflow `pypi.yml`, Environment `pypi`.
 2. Version in `pyproject.toml` und `src/zerez/__init__.py` setzen.
 3. Auf GitHub ein Release mit Tag `vX.Y.Z` veröffentlichen, der Workflow lädt dann hoch.
 
