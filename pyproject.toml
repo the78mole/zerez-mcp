@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "zerez-client"
+version = "0.1.0"
+description = "Python-Client und CLI für das ZEREZ-Register (Einheiten- und Komponentenzertifikate, zerez.net)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "the78mole" }]
+keywords = ["zerez", "vde-ar-n-4105", "vde-ar-n-4110", "certificates", "energy", "graphql", "mcp"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Intended Audience :: Developers",
+  "Topic :: Scientific/Engineering",
+  "Natural Language :: German",
+]
+dependencies = ["httpx>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "respx>=0.21"]
+
+[project.urls]
+Homepage = "https://github.com/the78mole/zerez-mcp"
+Issues = "https://github.com/the78mole/zerez-mcp/issues"
+
+[project.scripts]
+zerez = "zerez.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/zerez"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: Tests gegen das echte ZEREZ-Backend (mit -m live ausführen)"]
+addopts = "-m 'not live'"
