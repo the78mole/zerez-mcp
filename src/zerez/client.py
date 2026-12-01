@@ -316,13 +316,31 @@ class ZerezClient:
 
     def download_certificate_files(self, ident: str, out_dir: Path) -> list[Path]:
         """Lädt alle Nachweisdokumente der zum Bezeichner passenden Zertifikate."""
-        paths = []
+        paths: list[Path] = []
+        used: set[str] = set()
         for cert in self.get_certificates(ident):
             for f in cert.get("certificateFiles") or []:
                 loc = f.get("certificateFileStorageLocation")
                 if not loc:
                     continue
-                name = f.get("certificateFileName") or f"{f['id']}.pdf"
-                name = re.sub(r"[\\/:*?\"<>|]", "_", name)
+                name = self._file_name(f, used)
                 paths.append(self.download_file(loc, Path(out_dir) / name))
         return paths
+
+    @staticmethod
+    def _file_name(f: dict, used: set[str]) -> str:
+        """Eindeutiger Dateiname: ZEREZ vergibt oft denselben Namen für alle
+        Dokumente eines Zertifikats, daher wird der Dokumenttyp angehängt."""
+        name = f.get("certificateFileName") or f"{f.get('id')}.pdf"
+        stem, dot, ext = name.rpartition(".")
+        if not dot:
+            stem, ext = name, "pdf"
+        ftype = ((f.get("certificateFileType") or {}).get("certificateFileTypeName") or "").strip()
+        if ftype:
+            stem = f"{stem} - {ftype}"
+        stem = re.sub(r"[\\/:*?\"<>|]", "_", stem)
+        candidate, n = f"{stem}.{ext}", 2
+        while candidate.lower() in used:
+            candidate, n = f"{stem} ({n}).{ext}", n + 1
+        used.add(candidate.lower())
+        return candidate

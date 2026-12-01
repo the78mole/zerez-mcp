@@ -99,3 +99,32 @@ def test_live_unit():
     with ZerezClient() as c:
         res = c.get_unit("ZE-KAXY-Z16S-0001")
     assert res and res["technical"]["modelName"]
+
+
+def test_file_names_are_unique():
+    used: set[str] = set()
+    f1 = {"certificateFileName": "A3 1_extsigned.pdf", "certificateFileType": {"certificateFileTypeName": "Cover Sheet"}}
+    f2 = {"certificateFileName": "A3 1_extsigned.pdf", "certificateFileType": {"certificateFileTypeName": "Perturbations Test Report"}}
+    f3 = {"certificateFileName": "A3 1_extsigned.pdf", "certificateFileType": {"certificateFileTypeName": "Cover Sheet"}}
+    names = [ZerezClient._file_name(f, used) for f in (f1, f2, f3)]
+    assert names == [
+        "A3 1_extsigned - Cover Sheet.pdf",
+        "A3 1_extsigned - Perturbations Test Report.pdf",
+        "A3 1_extsigned - Cover Sheet (2).pdf",
+    ]
+
+
+@respx.mock
+def test_download_writes_all_files(tmp_path):
+    respx.post(GQL).mock(return_value=httpx.Response(200, json={"data": {"certificates": {"totalCount": 1, "items": [{
+        "id": "c1", "certificateFiles": [
+            {"id": "a", "certificateFileName": "x.pdf", "certificateFileStorageLocation": "api/PublicDownload/A",
+             "certificateFileType": {"certificateFileTypeName": "Cover Sheet"}},
+            {"id": "b", "certificateFileName": "x.pdf", "certificateFileStorageLocation": "api/PublicDownload/B",
+             "certificateFileType": {"certificateFileTypeName": "Test Report"}},
+        ]}]}}}))
+    respx.get(url__regex=r".*/api/PublicDownload/.*").mock(return_value=httpx.Response(200, content=b"%PDF-"))
+    with ZerezClient() as c:
+        paths = c.download_certificate_files("ZE-KAXY-Z16S", tmp_path)
+    assert len({p.name for p in paths}) == 2
+    assert len(list(tmp_path.iterdir())) == 2
