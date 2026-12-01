@@ -38,10 +38,13 @@ Die erste Vierergruppe ist der Code des Zertifizierers bzw. Herstellers (`tenant
 ## Installation
 
 ```bash
-pip install zerez-client          # von PyPI (nach dem ersten Release)
-# oder aus dem Repo:
-python -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'
+uv tool install zerez-client      # CLI global, von PyPI (nach dem ersten Release)
+uvx --from zerez-client zerez …   # oder ohne Installation
+uv add zerez-client               # als Bibliothek in einem uv-Projekt
+
+# Entwicklung aus dem Repo:
+uv sync                           # legt .venv an, inkl. dev-Gruppe
+uv run zerez --help
 ```
 
 Das PyPI-Paket heißt `zerez-client`, das Python-Modul `zerez`, der Befehl `zerez`.
@@ -77,19 +80,19 @@ with ZerezClient() as z:
 ## Tests
 
 ```bash
-pytest            # Unit-Tests mit gemocktem Backend
-pytest -m live    # gegen das echte Backend
+uv run pytest            # Unit-Tests mit gemocktem Backend
+uv run pytest -m live    # gegen das echte Backend
 ```
 
 ## Release auf PyPI
 
 Veröffentlicht wird per GitHub Actions mit PyPI *Trusted Publishing*
-(`.github/workflows/pypi.yml`), ohne API-Token im Repo:
+(`.github/workflows/pypi.yml`, `uv build` + `uv publish`), ohne API-Token im Repo:
 
 1. Einmalig auf <https://pypi.org/manage/account/publishing/> einen *pending publisher*
    anlegen: Projekt `zerez-client`, Owner `the78mole`, Repo `zerez-mcp`,
    Workflow `pypi.yml`, Environment `pypi`.
-2. Version in `pyproject.toml` und `src/zerez/__init__.py` setzen.
+2. Version setzen: `uv version X.Y.Z` und `__version__` in `src/zerez/__init__.py`.
 3. Auf GitHub ein Release mit Tag `vX.Y.Z` veröffentlichen, der Workflow lädt dann hoch.
 
 ## Nächster Schritt: MCP-Server
