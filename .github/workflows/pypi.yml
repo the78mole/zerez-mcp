@@ -170,18 +170,24 @@ jobs:
     permissions:
       contents: write # create the tag and the release
     steps:
-      - name: Create release with generated notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zerez-client-dist
+          path: dist/
+      - name: Create release with generated notes and the distribution files
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.version_tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          (cd dist && sha256sum -- * > SHA256SUMS)
           gh release create "$TAG" \
             --target "$GITHUB_SHA" \
             --title "zerez-client $VERSION" \
             --generate-notes \
-            --latest
+            --latest \
+            dist/*
           {
             echo "## 🏷️ GitHub Release"
             echo
