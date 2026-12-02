@@ -1,21 +1,140 @@
 name: CI
 
+# Lint, type check, tests on all supported Python versions, and a build with a check of the wheel
+# contents. Runs on every push and pull request, independent of the release workflow.
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  # Called by pypi.yml, so a release only happens for a commit that passes CI.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # workflow_call shares the caller's ref; the workflow name keeps the groups apart.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: pre-commit (Ruff, mypy, file checks)
+        run: uv run --no-sync pre-commit run --all-files --show-diff-on-failure
+
+  test:
+    name: Tests (Python ${{ matrix.python-version }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        include:
+          - os: macos-latest
+            python-version: "3.14"
+          - os: windows-latest
+            python-version: "3.14"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
           python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: pytest
+        run: >-
+          uv run --no-sync pytest
+          --cov=zerez --cov-report=term-missing --cov-report=xml --cov-report=markdown-append:coverage.md
+      - name: Coverage summary
+        if: always() && hashFiles('coverage.md') != ''
+        shell: bash
+        run: |
+          {
+            echo "## Coverage (Python ${{ matrix.python-version }}, ${{ matrix.os }})"
+            cat coverage.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  live:
+    name: Live check against the ZEREZ backend
+    # Informational: the public backend can be down or change without notice.
+    runs-on: ubuntu-26.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest -q
+      - run: uv run --no-sync pytest -m live
+
+  build:
+    name: Build
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: Build wheel and sdist
+        run: uv build
+      - name: Check metadata
+        run: uvx twine check --strict dist/*
+      - name: Check wheel contents
+        run: |
+          set -euo pipefail
+          wheel=$(ls dist/*.whl)
+          python3 - "$wheel" <<'PY'
+          import sys
+          import zipfile
+
+          names = set(zipfile.ZipFile(sys.argv[1]).namelist())
+          required = ["zerez/__init__.py", "zerez/client.py", "zerez/cli.py", "zerez/py.typed"]
+          missing = [n for n in required if n not in names]
+          if missing:
+              sys.exit(f"missing in wheel: {missing}")
+          if not any(n.endswith("/LICENSE") for n in names):
+              sys.exit("LICENSE missing in wheel")
+          print("\n".join(sorted(names)))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+
+  ci-passed:
+    # Single, stable job name for the branch ruleset's required status check.
+    name: CI passed
+    if: always()
+    needs: [lint, test, build]
+    runs-on: ubuntu-26.04
+    steps:
+      - name: All required jobs succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              exit 1
+            fi
+          done
