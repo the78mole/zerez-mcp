@@ -159,10 +159,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions.
 
 ## Releases
 
-Releases are cut by hand: publishing a [GitHub Release](https://github.com/the78mole/zerez-mcp/releases)
-with a tag `vX.Y.Z` runs [`pypi.yml`](.github/workflows/pypi.yml), which sets the version from the
-tag, runs CI, builds and uploads to PyPI with Trusted Publishing (environment `pypi`, no API
-token). See [CHANGELOG.md](CHANGELOG.md).
+Every commit on `main` is released: the version is calculated from the Conventional Commit
+message (`feat:` bumps the minor version, `!` the major version, everything else the patch
+version), the commit must pass CI, then it is uploaded to PyPI with Trusted Publishing and
+published as a [GitHub Release](https://github.com/the78mole/zerez-mcp/releases) with generated
+notes. See [`pypi.yml`](.github/workflows/pypi.yml) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

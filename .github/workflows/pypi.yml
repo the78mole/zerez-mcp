@@ -1,15 +1,31 @@
-name: Publish to PyPI
+name: Create Release and Publish to PyPI
 
-# Publishes a GitHub Release to PyPI with Trusted Publishing (no API token). Releases are cut
-# deliberately by hand: create a GitHub Release with a tag vX.Y.Z and this workflow sets the
-# version from the tag, runs CI, builds and uploads.
+# Every commit on main is a release: the version is calculated from the Conventional Commit
+# subjects since the last tag, the commit must pass CI, then the package is built, uploaded to
+# PyPI with Trusted Publishing and tagged as a GitHub Release.
 #
 # The publish job must stay in this file: PyPI's Trusted Publisher is registered for "pypi.yml"
 # with the environment "pypi", and OIDC does not work from a reusable workflow.
+#
+# Version rules (subject line only, which is the squash-merged PR title):
+#   feat!: / fix(cli)!: ...  -> major
+#   feat: / feat(mcp): ...   -> minor
+#   everything else          -> patch
 
 on:
-  release:
-    types: [published]
+  # Every commit on main is a PyPI release. No paths filter, so that each commit releases.
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_target:
+        description: "What to publish (none = only calculate the version and build)"
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - all
 
 permissions:
   contents: read
@@ -20,46 +36,93 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    name: Calculate version
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.semver.outputs.version }}
+      version_tag: ${{ steps.semver.outputs.version_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Calculate semantic version
+        id: semver
+        uses: paulhatch/semantic-version@5ae1354e589c5a67345fb2c6e65b025ff676d7c7 # v6.0.7
+        with:
+          tag_prefix: "v"
+          # Optional scope, e.g. "feat(mcp)!:". The action only accepts the "i" flag, so these
+          # patterns are checked against the subject line only (search_commit_body: false).
+          major_pattern: "/^[a-z]+(\\([^)]*\\))?!:/"
+          minor_pattern: "/^feat(\\([^)]*\\))?:/"
+          version_format: "${major}.${minor}.${patch}"
+          bump_each_commit: true
+          search_commit_body: false
+      - name: Show version
+        env:
+          VERSION: ${{ steps.semver.outputs.version }}
+          VERSION_TAG: ${{ steps.semver.outputs.version_tag }}
+        run: |
+          echo "Version: $VERSION ($VERSION_TAG)"
+          {
+            echo "## 📦 Calculated version"
+            echo
+            echo "**Version:** \`$VERSION\`"
+            echo "**Tag:** \`$VERSION_TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   ci:
     name: CI
     uses: ./.github/workflows/ci.yml
 
   build:
     name: Build distribution
-    needs: [ci]
+    needs: [version, ci]
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
-      - name: Set package version from the tag
+      - name: Set package version
+        # hatch refuses to change a static version, so rewrite the version lines directly.
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           python3 - <<'PY'
           import os
           import pathlib
           import re
 
-          tag = os.environ["TAG"]
-          m = re.fullmatch(r"v(\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?)", tag)
-          assert m, f"tag {tag!r} is not vX.Y.Z"
-          version = m.group(1)
+          version = os.environ["VERSION"]
           for path, pattern, repl in [
               ("pyproject.toml", r'(?m)^version = "[^"]*"', f'version = "{version}"'),
               ("src/zerez/__init__.py", r'(?m)^__version__ = "[^"]*"', f'__version__ = "{version}"'),
           ]:
               p = pathlib.Path(path)
               text, count = re.subn(pattern, repl, p.read_text(), count=1)
-              assert count == 1, f"no version line in {path}"
+              assert count == 1, f"expected exactly one version line in {path}"
               p.write_text(text)
-          print(version)
           PY
+          grep '^version = ' pyproject.toml
       - name: Build wheel and sdist
         run: uv build
       - name: Check distribution
-        run: uvx twine check --strict dist/*
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          uvx twine check --strict dist/*
+          test -f "dist/zerez_client-$VERSION-py3-none-any.whl"
+          unzip -l "dist/zerez_client-$VERSION-py3-none-any.whl" | grep -q 'zerez/mcp_server.py'
+          unzip -l "dist/zerez_client-$VERSION-py3-none-any.whl" | grep -q 'zerez/py.typed'
+          {
+            echo "## 🔨 Build"
+            echo
+            echo '```'
+            ls -lh dist/
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zerez-client-dist
@@ -68,11 +131,17 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [build]
+    needs: [version, build]
+    # No PyPI-only option: a version uploaded without its tag would be calculated again by the
+    # next run, and PyPI refuses to upload the same version twice.
+    # Only main is released; a manual run on another ref only calculates and builds.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || inputs.publish_target == 'all')
     runs-on: ubuntu-26.04
     environment:
       name: pypi # must match the environment of the Trusted Publisher on PyPI
-      url: https://pypi.org/project/zerez-client/
+      url: https://pypi.org/project/zerez-client/${{ needs.version.outputs.version }}/
     permissions:
       id-token: write # OIDC Trusted Publishing, no API token
       attestations: write
@@ -83,3 +152,38 @@ jobs:
           path: dist/
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+      - name: Summary
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          {
+            echo "## 🚀 PyPI"
+            echo
+            echo "[zerez-client $VERSION](https://pypi.org/project/zerez-client/$VERSION/)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Create GitHub Release
+    # After the upload, so a failed publish leaves no tag and the next run reuses the version.
+    needs: [version, publish]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write # create the tag and the release
+    steps:
+      - name: Create release with generated notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.version_tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            --title "zerez-client $VERSION" \
+            --generate-notes \
+            --latest
+          {
+            echo "## 🏷️ GitHub Release"
+            echo
+            echo "[$TAG](https://github.com/$GH_REPO/releases/tag/$TAG)"
+          } >> "$GITHUB_STEP_SUMMARY"

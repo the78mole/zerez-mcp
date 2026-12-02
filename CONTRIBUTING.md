@@ -40,7 +40,9 @@ default (`uv run pytest -m live` runs them).
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`,
   `chore:`, ... with an optional scope such as `fix(cli):`).
-- Pull requests are squash-merged, so the **PR title** becomes the commit message on `main`.
+- Pull requests are squash-merged, so the **PR title** becomes the commit message on `main`. It
+  must be a Conventional Commit, because every commit on `main` is released and the title decides
+  the version bump (`feat:` minor, `!` major, everything else patch).
 - Sign off every commit (`git commit -s`), see below.
 
 ## Developer Certificate of Origin
