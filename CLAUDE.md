@@ -3,7 +3,8 @@
 **zerez-mcp** (GitHub `the78mole/zerez-mcp`, public, PyPI `zerez-client`) is a typed Python
 client and CLI for ZEREZ, the German register of unit and component certificates
 (<https://www.zerez.net>). It talks directly to the public HotChocolate GraphQL gateway behind
-zerez.net. The next step is an MCP server on top of `zerez.client.ZerezClient`.
+zerez.net. `zerez.mcp_server` exposes the client as an MCP server (stdio now, HTTP planned),
+built on the official `mcp` SDK 2.x (`MCPServer`, not FastMCP), as the optional extra `mcp`.
 
 ## Working rules
 
@@ -22,7 +23,8 @@ zerez.net. The next step is an MCP server on top of `zerez.client.ZerezClient`.
   Publisher registered for `pypi.yml`, environment `pypi`). Never create a release unless the user
   asks for it.
 - **Structure:** `client.py` (library, no CLI code), `queries.py` (GraphQL documents), `cli.py`
-  (argparse CLI). Library methods map 1:1 to future MCP tools.
+  (argparse CLI), `mcp_server.py` (MCP tools, read-only; never import `mcp` outside it). Tools map
+  1:1 to library methods; raw GraphQL is not exposed as a tool.
 - **Backend quirks:** see the README section "The ZEREZ backend". Tests marked `live` hit the real
   backend; everything else uses respx mocks.
 
