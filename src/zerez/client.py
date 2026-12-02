@@ -1,12 +1,10 @@
-"""Client-Bibliothek für das öffentliche ZEREZ-Backend (GraphQL).
+"""Client library for the public ZEREZ backend (GraphQL).
 
-Das Frontend https://www.zerez.net/units-and-certificates spricht ein
-HotChocolate-GraphQL-Gateway an. Für lesende Abfragen ist keine
-Anmeldung nötig. Einige Felder (z. B. Matrixparameter) sind nur für
-berechtigte Rollen sichtbar und kommen anonym als ``null`` zurück.
+The frontend at https://www.zerez.net/units-and-certificates talks to a HotChocolate GraphQL
+gateway. Read queries need no authentication. Some fields (for example the matrix parameters)
+are only visible to authorised roles and come back as ``null`` for anonymous clients.
 
-Die Bibliothek ist bewusst frei von CLI-Code, damit sie später direkt als
-Grundlage für einen MCP-Server dienen kann.
+The library has no CLI code in it, so it can back an MCP server directly.
 """
 
 from __future__ import annotations
@@ -14,59 +12,82 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 import httpx
 
 from . import queries
 
+JSON = dict[str, Any]
+
 DEFAULT_BASE_URL = "https://app-zerez-weeu-gatewaysvc-prod-01.azurewebsites.net"
 GRAPHQL_PATH = "/graphql/"
 
-# ZE-XXXX-XXXX-0001 = Einheit, ZE-XXXX-XXXX = Zertifikat
-UNIT_CODE_RE = re.compile(r"^ZE-[A-Z0-9]{4}-[A-Z0-9]{4}-\d{4}$", re.I)
-CERT_CODE_RE = re.compile(r"^ZE-[A-Z0-9]{4}-[A-Z0-9]{4}$", re.I)
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+# ZE-XXXX-XXXX-0001 is a unit, ZE-XXXX-XXXX a certificate.
+UNIT_CODE_RE = re.compile(r"^ZE-[A-Z0-9]{4}-[A-Z0-9]{4}-\d{4}$", re.IGNORECASE)
+CERT_CODE_RE = re.compile(r"^ZE-[A-Z0-9]{4}-[A-Z0-9]{4}$", re.IGNORECASE)
+UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
+)
 
-# Platzhalterdatum, das das Backend statt null liefert.
+# Placeholder date the backend returns instead of null.
 NULL_DATE_PREFIX = "1900-01-01"
 
-# Diese Felder der Einheit sind intern (Audit/Ledger/Rechte) und für Nutzer
-# nicht interessant.
+# Internal unit fields (audit, ledger, access grants) that are of no interest to users.
 _UNIT_FIELD_EXCLUDE = re.compile(
     r"^(ledger.*|grantAccess.*|has.*Grants|createdBy|modifiedBy|tenantId|"
     r"unitTypeId|manufacturerId|replacedByUnitId)$"
 )
 
+_UNSAFE_FILENAME_CHARS = re.compile(r'[\\/:*?"<>|]')
+
 CATEGORIES = [
-    "INVERTER", "STORAGE_INVERTER", "ASYNCHRONOUS_GENERATOR", "SYNCHRONOUS_GENERATOR",
-    "FUEL_CELL", "UNDERVOLTAGE_PROTECTION", "PAV_E_MONITORING", "VOLTAGE_REGULATOR",
-    "PROTECTIVE_DEVICE_INTERMEDIATE", "EZA_CONTROLLER", "OTHER",
+    "INVERTER",
+    "STORAGE_INVERTER",
+    "ASYNCHRONOUS_GENERATOR",
+    "SYNCHRONOUS_GENERATOR",
+    "FUEL_CELL",
+    "UNDERVOLTAGE_PROTECTION",
+    "PAV_E_MONITORING",
+    "VOLTAGE_REGULATOR",
+    "PROTECTIVE_DEVICE_INTERMEDIATE",
+    "EZA_CONTROLLER",
+    "OTHER",
 ]
 PRIMARY_ENERGY_SOURCES = [
-    "WIND", "PV", "PV_WITH_STORAGE", "OTHER_FUELS", "STORAGE", "WATER", "BIOGAS",
-    "OTHER", "NOT_APPLICABLE",
+    "WIND",
+    "PV",
+    "PV_WITH_STORAGE",
+    "OTHER_FUELS",
+    "STORAGE",
+    "WATER",
+    "BIOGAS",
+    "OTHER",
+    "NOT_APPLICABLE",
 ]
 
 
 class ZerezError(Exception):
-    """Fehler bei der Kommunikation mit dem ZEREZ-Backend."""
+    """Error while talking to the ZEREZ backend."""
 
-    def __init__(self, message: str, errors: list[dict] | None = None):
+    def __init__(self, message: str, errors: list[JSON] | None = None) -> None:
         super().__init__(message)
         self.errors = errors or []
 
 
 @dataclass
 class Page:
+    """One page of a paginated result."""
+
     total_count: int
-    items: list[dict[str, Any]]
+    items: list[JSON]
     skip: int
     take: int
 
 
 def clean_dates(obj: Any) -> Any:
-    """Ersetzt das Platzhalterdatum 1900-01-01 rekursiv durch ``None``."""
+    """Recursively replace the 1900-01-01 placeholder date with ``None``."""
     if isinstance(obj, dict):
         return {k: clean_dates(v) for k, v in obj.items()}
     if isinstance(obj, list):
@@ -76,8 +97,8 @@ def clean_dates(obj: Any) -> Any:
     return obj
 
 
-def _unwrap(t: dict) -> tuple[str | None, str | None, bool]:
-    """Gibt (Name, Kind, ist_Liste) des innersten Typs zurück."""
+def _unwrap(t: JSON) -> tuple[str | None, str | None, bool]:
+    """Return (name, kind, is_list) of the innermost GraphQL type."""
     is_list = False
     while t and t.get("name") is None:
         if t.get("kind") == "LIST":
@@ -87,7 +108,7 @@ def _unwrap(t: dict) -> tuple[str | None, str | None, bool]:
 
 
 class ZerezClient:
-    """Synchroner Client für das ZEREZ-GraphQL-Backend."""
+    """Synchronous client for the ZEREZ GraphQL backend."""
 
     def __init__(
         self,
@@ -95,34 +116,41 @@ class ZerezClient:
         timeout: float = 30.0,
         token: str | None = None,
         http: httpx.Client | None = None,
-    ):
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "zerez-client/0.1",
+            "User-Agent": "zerez-client",
         }
         if token:
             headers["Authorization"] = f"Bearer {token}"
         self._http = http or httpx.Client(timeout=timeout, headers=headers, follow_redirects=True)
-        self._type_cache: dict[str, dict] = {}
+        self._type_cache: dict[str, JSON] = {}
 
-    # -- Lebenszyklus -----------------------------------------------------
+    # -- Lifecycle ---------------------------------------------------------
     def close(self) -> None:
         self._http.close()
 
-    def __enter__(self) -> "ZerezClient":
+    def __enter__(self) -> ZerezClient:
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         self.close()
 
-    # -- Low level --------------------------------------------------------
-    def graphql(self, query: str, variables: dict | None = None, *, allow_partial: bool = False) -> dict:
-        """Führt eine beliebige GraphQL-Abfrage aus und gibt ``data`` zurück.
+    # -- Low level ---------------------------------------------------------
+    def graphql(
+        self, query: str, variables: JSON | None = None, *, allow_partial: bool = False
+    ) -> JSON:
+        """Run any GraphQL query and return its ``data``.
 
-        Bei GraphQL-Fehlern wird ``ZerezError`` geworfen, außer
-        ``allow_partial`` ist gesetzt und es gibt Teildaten.
+        GraphQL errors raise ``ZerezError`` unless ``allow_partial`` is set and the response
+        still carries data.
         """
         try:
             resp = self._http.post(
@@ -130,26 +158,27 @@ class ZerezClient:
                 json={"query": query, "variables": variables or {}},
             )
         except httpx.HTTPError as e:
-            raise ZerezError(f"Verbindungsfehler: {e}") from e
-        if resp.status_code >= 400 and "application/json" not in resp.headers.get("content-type", ""):
+            raise ZerezError(f"connection error: {e}") from e
+        content_type = resp.headers.get("content-type", "")
+        if resp.status_code >= 400 and "application/json" not in content_type:
             raise ZerezError(f"HTTP {resp.status_code}: {resp.text[:300]}")
-        payload = resp.json()
-        errors = payload.get("errors") or []
-        data = payload.get("data")
+        payload: JSON = resp.json()
+        errors: list[JSON] = payload.get("errors") or []
+        data: JSON | None = payload.get("data")
         if errors and not (allow_partial and data):
             msgs = "; ".join(
                 (e.get("extensions") or {}).get("message") or e.get("message", "?") for e in errors
             )
-            raise ZerezError(f"GraphQL-Fehler: {msgs}", errors)
+            raise ZerezError(f"GraphQL error: {msgs}", errors)
         return data or {}
 
-    # -- Schema -----------------------------------------------------------
-    def type_info(self, name: str) -> dict:
-        """Introspection eines GraphQL-Typs (Felder, Enum-Werte, Input-Felder)."""
+    # -- Schema ------------------------------------------------------------
+    def type_info(self, name: str) -> JSON:
+        """Introspect a GraphQL type (fields, enum values, input fields)."""
         if name not in self._type_cache:
-            t = self.graphql(queries.TYPE_FIELDS, {"name": name}).get("__type")
+            t: JSON | None = self.graphql(queries.TYPE_FIELDS, {"name": name}).get("__type")
             if not t:
-                raise ZerezError(f"Typ {name!r} existiert nicht im Schema")
+                raise ZerezError(f"type {name!r} does not exist in the schema")
             self._type_cache[name] = t
         return self._type_cache[name]
 
@@ -161,7 +190,7 @@ class ZerezClient:
                 fields.append(f["name"])
         return fields
 
-    # -- Einheiten --------------------------------------------------------
+    # -- Units -------------------------------------------------------------
     def search_units(
         self,
         *,
@@ -177,29 +206,34 @@ class ZerezClient:
         status: str | None = None,
         min_power: float | None = None,
         max_power: float | None = None,
-        where: dict | None = None,
-        order: list[dict] | None = None,
+        where: JSON | None = None,
+        order: list[JSON] | None = None,
         skip: int = 0,
         take: int = 20,
     ) -> Page:
-        """Durchsucht die Einheitenübersicht (wie die Tabelle auf zerez.net).
+        """Search the unit overview (the table on zerez.net).
 
-        Alle Textfilter sind Teilstring-Suchen (``contains``), außer
-        ``unit_code`` (exakt, oder Präfix bei Zertifikatscode).
-        ``text`` sucht gleichzeitig in Modell, Hersteller, ZEREZ-ID und
-        Zertifikatsnummer.
+        All text filters are substring matches (``contains``) except ``unit_code``, which is an
+        exact match for a unit ZEREZ ID and a prefix match otherwise (e.g. a certificate code).
+        ``text`` searches model, manufacturer, ZEREZ ID and certificate number at once.
+        Power values are in kW.
         """
-        conds: list[dict] = []
+        conds: list[JSON] = []
         if text:
-            conds.append({"or": [
-                {"modelName": {"contains": text}},
-                {"certificateHolderName": {"contains": text}},
-                {"unitCode": {"contains": text.upper()}},
-                {"certificateNumber": {"contains": text}},
-            ]})
+            conds.append(
+                {
+                    "or": [
+                        {"modelName": {"contains": text}},
+                        {"certificateHolderName": {"contains": text}},
+                        {"unitCode": {"contains": text.upper()}},
+                        {"certificateNumber": {"contains": text}},
+                    ]
+                }
+            )
         if unit_code:
             code = unit_code.strip().upper()
-            conds.append({"unitCode": {"eq": code} if UNIT_CODE_RE.match(code) else {"startsWith": code}})
+            op = "eq" if UNIT_CODE_RE.match(code) else "startsWith"
+            conds.append({"unitCode": {op: code}})
         if model:
             conds.append({"modelName": {"contains": model}})
         if manufacturer:
@@ -223,27 +257,33 @@ class ZerezClient:
         if where:
             conds.append(where)
         flt = {"and": conds} if len(conds) > 1 else (conds[0] if conds else None)
-        data = self.graphql(queries.UNIT_OVERVIEW, {
-            "skip": skip, "take": take, "where": flt,
-            "order": order or [{"modifiedAt": "DESC"}],
-        })
-        seg = data.get("unitOverview") or {}
+        data = self.graphql(
+            queries.UNIT_OVERVIEW,
+            {
+                "skip": skip,
+                "take": take,
+                "where": flt,
+                "order": order or [{"modifiedAt": "DESC"}],
+            },
+        )
+        seg: JSON = data.get("unitOverview") or {}
         return Page(seg.get("totalCount", 0), clean_dates(seg.get("items") or []), skip, take)
 
-    def get_unit_overview(self, zerez_id: str) -> dict | None:
-        """Übersichtsdatensatz einer Einheit über ihre ZEREZ-ID (ZE-XXXX-XXXX-NNNN)."""
+    def get_unit_overview(self, zerez_id: str) -> JSON | None:
+        """Overview record of a unit by its ZEREZ ID (ZE-XXXX-XXXX-NNNN)."""
         page = self.search_units(where={"unitCode": {"eq": zerez_id.strip().upper()}}, take=1)
         return page.items[0] if page.items else None
 
-    def get_unit_details(self, unit_id: str) -> dict | None:
-        """Alle öffentlich sichtbaren technischen Daten einer Einheit (per UUID)."""
+    def get_unit_details(self, unit_id: str) -> JSON | None:
+        """All publicly visible technical data of a unit, by UUID."""
         fields = "\n".join(self._unit_scalar_fields()) + queries.UNIT_NESTED_FIELDS
         q = queries.UNIT_DETAIL_TEMPLATE.format(fields=fields)
         data = self.graphql(q, {"id": unit_id}, allow_partial=True)
-        return clean_dates(data.get("unit"))
+        unit: JSON | None = clean_dates(data.get("unit"))
+        return unit
 
-    def get_unit(self, ident: str) -> dict | None:
-        """Einheit über ZEREZ-ID oder UUID: Übersicht + technische Daten zusammengeführt."""
+    def get_unit(self, ident: str) -> JSON | None:
+        """Unit by ZEREZ ID or UUID: overview and technical data combined."""
         ident = ident.strip()
         if UUID_RE.match(ident):
             details = self.get_unit_details(ident)
@@ -251,28 +291,40 @@ class ZerezClient:
                 return None
             overview = self.get_unit_overview(details["unitCode"]) or {}
         else:
-            overview = self.get_unit_overview(ident)
-            if not overview:
+            found = self.get_unit_overview(ident)
+            if not found:
                 return None
+            overview = found
             details = self.get_unit_details(overview["id"]) or {}
         return {"overview": overview, "technical": details}
 
-    # -- Zertifikate ------------------------------------------------------
+    # -- Certificates ------------------------------------------------------
     def search_certificates(
-        self, where: dict | None = None, *, skip: int = 0, take: int = 20,
-        order: list[dict] | None = None,
+        self,
+        where: JSON | None = None,
+        *,
+        skip: int = 0,
+        take: int = 20,
+        order: list[JSON] | None = None,
     ) -> Page:
-        data = self.graphql(queries.CERTIFICATES, {
-            "where": where, "skip": skip, "take": take,
-            "order": order or [{"revision": "DESC"}],
-        })
-        seg = data.get("certificates") or {}
+        """Search certificates with a raw ``CertificateFilterInput``."""
+        data = self.graphql(
+            queries.CERTIFICATES,
+            {
+                "where": where,
+                "skip": skip,
+                "take": take,
+                "order": order or [{"revision": "DESC"}],
+            },
+        )
+        seg: JSON = data.get("certificates") or {}
         return Page(seg.get("totalCount", 0), clean_dates(seg.get("items") or []), skip, take)
 
-    def get_certificates(self, ident: str) -> list[dict]:
-        """Zertifikat(e) über Zertifikatscode (ZE-XXXX-XXXX), ZEREZ-ID einer
-        Einheit, Zertifikatsnummer oder UUID. Mehrere Revisionen möglich."""
+    def get_certificates(self, ident: str) -> list[JSON]:
+        """Certificate(s) by certificate code (ZE-XXXX-XXXX), unit ZEREZ ID, certificate number
+        or UUID. Several revisions may match."""
         ident = ident.strip()
+        where: JSON
         if UUID_RE.match(ident):
             where = {"id": {"eq": ident}}
         elif UNIT_CODE_RE.match(ident):
@@ -283,39 +335,46 @@ class ZerezClient:
             where = {"certificateNumber": {"eq": ident}}
         return self.search_certificates(where, take=50).items
 
-    def get_certificate_chain(self, certificate_id: str) -> list[dict]:
-        """Revisions-/Erweiterungskette eines Zertifikats."""
+    def get_certificate_chain(self, certificate_id: str) -> list[JSON]:
+        """Revision and extension chain of a certificate."""
         data = self.graphql(queries.CERTIFICATE_CHAIN, {"certificateId": certificate_id})
-        return clean_dates(data.get("completeCertificateChainInfo") or [])
+        chain: list[JSON] = clean_dates(data.get("completeCertificateChainInfo") or [])
+        return chain
 
-    def list_norms(self, take: int = 200) -> list[dict]:
+    def list_norms(self, take: int = 200) -> list[JSON]:
+        """Grid codes (norm and issue date) known to the register."""
         data = self.graphql(queries.CERTIFICATE_NORMS, {"take": take, "skip": 0})
-        return clean_dates((data.get("certificateNormIssueDates") or {}).get("items") or [])
+        norms: list[JSON] = clean_dates(
+            (data.get("certificateNormIssueDates") or {}).get("items") or []
+        )
+        return norms
 
-    # -- Dateien ----------------------------------------------------------
+    # -- Files -------------------------------------------------------------
     def file_url(self, storage_location: str) -> str:
-        """Absolute Download-URL eines Nachweisdokuments.
+        """Absolute download URL of a certificate document.
 
-        ``certificateFileStorageLocation`` ist ein signierter, kurzlebiger
-        Pfad (``api/PublicDownload/...``) relativ zum Gateway.
+        ``certificateFileStorageLocation`` is a signed, short-lived path
+        (``api/PublicDownload/...``) relative to the gateway.
         """
         if storage_location.startswith("http"):
             return storage_location
         return f"{self.base_url}/{storage_location.lstrip('/')}"
 
     def download_file(self, storage_location: str, target: Path) -> Path:
+        """Download one document to ``target``."""
         target = Path(target)
         target.parent.mkdir(parents=True, exist_ok=True)
-        with self._http.stream("GET", self.file_url(storage_location), headers={"Accept": "*/*"}) as r:
+        url = self.file_url(storage_location)
+        with self._http.stream("GET", url, headers={"Accept": "*/*"}) as r:
             if r.status_code >= 400:
-                raise ZerezError(f"Download fehlgeschlagen: HTTP {r.status_code}")
+                raise ZerezError(f"download failed: HTTP {r.status_code}")
             with open(target, "wb") as fh:
                 for chunk in r.iter_bytes():
                     fh.write(chunk)
         return target
 
     def download_certificate_files(self, ident: str, out_dir: Path) -> list[Path]:
-        """Lädt alle Nachweisdokumente der zum Bezeichner passenden Zertifikate."""
+        """Download all documents of the certificates matching ``ident``."""
         paths: list[Path] = []
         used: set[str] = set()
         for cert in self.get_certificates(ident):
@@ -328,17 +387,17 @@ class ZerezClient:
         return paths
 
     @staticmethod
-    def _file_name(f: dict, used: set[str]) -> str:
-        """Eindeutiger Dateiname: ZEREZ vergibt oft denselben Namen für alle
-        Dokumente eines Zertifikats, daher wird der Dokumenttyp angehängt."""
-        name = f.get("certificateFileName") or f"{f.get('id')}.pdf"
+    def _file_name(f: JSON, used: set[str]) -> str:
+        """Unique file name. ZEREZ often gives every document of a certificate the same name,
+        so the document type is appended."""
+        name: str = f.get("certificateFileName") or f"{f.get('id')}.pdf"
         stem, dot, ext = name.rpartition(".")
         if not dot:
             stem, ext = name, "pdf"
         ftype = ((f.get("certificateFileType") or {}).get("certificateFileTypeName") or "").strip()
         if ftype:
             stem = f"{stem} - {ftype}"
-        stem = re.sub(r"[\\/:*?\"<>|]", "_", stem)
+        stem = _UNSAFE_FILENAME_CHARS.sub("_", stem)
         candidate, n = f"{stem}.{ext}", 2
         while candidate.lower() in used:
             candidate, n = f"{stem} ({n}).{ext}", n + 1

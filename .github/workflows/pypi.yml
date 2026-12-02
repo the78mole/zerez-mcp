@@ -1,21 +1,85 @@
 name: Publish to PyPI
 
-# Veröffentlicht bei jedem GitHub-Release über PyPI Trusted Publishing.
+# Publishes a GitHub Release to PyPI with Trusted Publishing (no API token). Releases are cut
+# deliberately by hand: create a GitHub Release with a tag vX.Y.Z and this workflow sets the
+# version from the tag, runs CI, builds and uploads.
+#
+# The publish job must stay in this file: PyPI's Trusted Publisher is registered for "pypi.yml"
+# with the environment "pypi", and OIDC does not work from a reusable workflow.
+
 on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
+concurrency:
+  # Releases must run one after another, never cancelled half-way.
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  publish:
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/zerez-client
-    permissions:
-      id-token: write
-      contents: read
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build distribution
+    needs: [ci]
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv build
-      - run: uv publish --trusted-publishing always
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: Set package version from the tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          tag = os.environ["TAG"]
+          m = re.fullmatch(r"v(\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?)", tag)
+          assert m, f"tag {tag!r} is not vX.Y.Z"
+          version = m.group(1)
+          for path, pattern, repl in [
+              ("pyproject.toml", r'(?m)^version = "[^"]*"', f'version = "{version}"'),
+              ("src/zerez/__init__.py", r'(?m)^__version__ = "[^"]*"', f'__version__ = "{version}"'),
+          ]:
+              p = pathlib.Path(path)
+              text, count = re.subn(pattern, repl, p.read_text(), count=1)
+              assert count == 1, f"no version line in {path}"
+              p.write_text(text)
+          print(version)
+          PY
+      - name: Build wheel and sdist
+        run: uv build
+      - name: Check distribution
+        run: uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zerez-client-dist
+          path: dist/
+          retention-days: 30
+
+  publish:
+    name: Publish to PyPI
+    needs: [build]
+    runs-on: ubuntu-26.04
+    environment:
+      name: pypi # must match the environment of the Trusted Publisher on PyPI
+      url: https://pypi.org/project/zerez-client/
+    permissions:
+      id-token: write # OIDC Trusted Publishing, no API token
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zerez-client-dist
+          path: dist/
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

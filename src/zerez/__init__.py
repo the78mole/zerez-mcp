@@ -1,4 +1,4 @@
-"""Python-Client für das ZEREZ-Register (Zentrales Register für Einheiten- und Komponentenzertifikate)."""
+"""Python client for ZEREZ, the German central register of unit and component certificates."""
 
 from .client import DEFAULT_BASE_URL, Page, ZerezClient, ZerezError
 

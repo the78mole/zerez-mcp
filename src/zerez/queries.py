@@ -1,10 +1,10 @@
-"""GraphQL-Dokumente für das ZEREZ-Backend.
+"""GraphQL documents for the ZEREZ backend.
 
-Abgeleitet aus dem Frontend von https://www.zerez.net/units-and-certificates
-(Bundle ``static/js/main.*.js``) und per Introspection verifiziert.
+Derived from the frontend of https://www.zerez.net/units-and-certificates
+(bundle ``static/js/main.*.js``) and verified by introspection.
 """
 
-# Felder der Übersichtstabelle ("Einheiten und Zertifikate").
+# Fields of the overview table ("units and certificates").
 UNIT_OVERVIEW_FIELDS = """
 id
 unitCode
@@ -52,8 +52,7 @@ query unitOverview($skip: Int, $take: Int, $where: UnitOverviewFilterInput, $ord
 }}
 """
 
-# Verschachtelte Objekte der Einheit, die nicht automatisch per Introspection
-# als Skalarfelder erfasst werden.
+# Nested objects of a unit; the scalar fields are collected by introspection at run time.
 UNIT_NESTED_FIELDS = """
 unitType { unitTypeName }
 inertiaParameters { taGen taZus taGes }

@@ -1,6 +1,8 @@
-"""Kommandozeile für das ZEREZ-Register.
+"""Command line interface for the ZEREZ register.
 
-Beispiele::
+The user-facing output and help texts are German, matching the labels on zerez.net.
+
+Examples::
 
     zerez search "SUN-5K"
     zerez search --manufacturer SMA --category INVERTER --take 50
@@ -16,12 +18,20 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from .client import CATEGORIES, PRIMARY_ENERGY_SOURCES, DEFAULT_BASE_URL, ZerezClient, ZerezError
+from .client import (
+    CATEGORIES,
+    DEFAULT_BASE_URL,
+    JSON,
+    PRIMARY_ENERGY_SOURCES,
+    ZerezClient,
+    ZerezError,
+)
 
-# Deutsche Beschriftungen für die Ausgabe (wie auf zerez.net).
+# German output labels, as on zerez.net.
 LABELS = {
     "unitCode": "ZEREZ ID",
     "modelName": "Typ / Modell",
@@ -48,14 +58,27 @@ LABELS = {
     "modifiedAt": "Geändert",
 }
 
+SEARCH_COLS = [
+    "unitCode",
+    "modelName",
+    "certificateHolderName",
+    "category",
+    "primaryEnergySource",
+    "maxActivePower",
+    "ratedVoltage",
+    "certificateValidityStatusName",
+]
+
+MAX_COL_WIDTH = 45
+
 
 def _fmt(v: Any) -> str:
     if v is None:
-        return "–"
+        return "–"  # noqa: RUF001 - typographic dash for missing values, as on zerez.net
     if isinstance(v, bool):
         return "ja" if v else "nein"
     if isinstance(v, str) and len(v) >= 19 and v[4] == "-" and v[10] == "T":
-        return v[:10]
+        return v[:10]  # ISO timestamp -> date
     if isinstance(v, float) and v.is_integer():
         return str(int(v))
     return str(v)
@@ -66,18 +89,23 @@ def _print_json(obj: Any) -> None:
     sys.stdout.write("\n")
 
 
-def _print_table(rows: list[dict], cols: list[str]) -> None:
+def _print_table(rows: Sequence[JSON], cols: Sequence[str]) -> None:
     head = [LABELS.get(c, c) for c in cols]
     data = [[_fmt(r.get(c)) for c in cols] for r in rows]
-    widths = [min(max(len(h), *(len(d[i]) for d in data)) if data else len(h), 45) for i, h in enumerate(head)]
-    line = lambda vals: "  ".join(str(v)[:w].ljust(w) for v, w in zip(vals, widths))  # noqa: E731
+    widths = [
+        min(max([len(h), *(len(d[i]) for d in data)]), MAX_COL_WIDTH) for i, h in enumerate(head)
+    ]
+
+    def line(vals: Sequence[str]) -> str:
+        return "  ".join(v[:w].ljust(w) for v, w in zip(vals, widths, strict=True))
+
     print(line(head))
     print("  ".join("-" * w for w in widths))
     for d in data:
         print(line(d))
 
 
-def _print_kv(d: dict, indent: int = 0, skip_none: bool = True) -> None:
+def _print_kv(d: JSON, indent: int = 0, skip_none: bool = True) -> None:
     pad = " " * indent
     width = max((len(LABELS.get(k, k)) for k in d), default=0)
     for k, v in d.items():
@@ -96,27 +124,38 @@ def _print_kv(d: dict, indent: int = 0, skip_none: bool = True) -> None:
             print(f"{pad}{label.ljust(width)}  {_fmt(v)}")
 
 
-SEARCH_COLS = [
-    "unitCode", "modelName", "certificateHolderName", "category", "primaryEnergySource",
-    "maxActivePower", "ratedVoltage", "certificateValidityStatusName",
-]
-
-
 def cmd_search(c: ZerezClient, a: argparse.Namespace) -> int:
     page = c.search_units(
-        text=a.text, unit_code=a.code, model=a.model, manufacturer=a.manufacturer,
-        certificate_number=a.certificate, category=a.category, primary_energy=a.energy,
-        norm=a.norm, status=a.status, min_power=a.min_power, max_power=a.max_power,
+        text=a.text,
+        unit_code=a.code,
+        model=a.model,
+        manufacturer=a.manufacturer,
+        certificate_number=a.certificate,
+        category=a.category,
+        primary_energy=a.energy,
+        norm=a.norm,
+        status=a.status,
+        min_power=a.min_power,
+        max_power=a.max_power,
         where=json.loads(a.where) if a.where else None,
         order=[{a.sort: "DESC" if a.desc else "ASC"}] if a.sort else None,
-        skip=a.skip, take=a.take,
+        skip=a.skip,
+        take=a.take,
     )
     if a.json:
-        _print_json({"totalCount": page.total_count, "skip": page.skip, "take": page.take, "items": page.items})
+        _print_json(
+            {
+                "totalCount": page.total_count,
+                "skip": page.skip,
+                "take": page.take,
+                "items": page.items,
+            }
+        )
         return 0
     _print_table(page.items, SEARCH_COLS)
-    end = page.skip + len(page.items)
-    print(f"\n{page.skip + 1 if page.items else 0}–{end} von {page.total_count}", file=sys.stderr)
+    first = page.skip + 1 if page.items else 0
+    last = page.skip + len(page.items)
+    print(f"\n{first}–{last} von {page.total_count}", file=sys.stderr)  # noqa: RUF001 - German range dash, as on zerez.net
     return 0
 
 
@@ -192,11 +231,11 @@ def cmd_schema(c: ZerezClient, a: argparse.Namespace) -> int:
         return 0
     print(f"{t['name']} ({t['kind']})")
     for f in t.get("fields") or []:
-        tt, k = f["type"], ""
+        tt, suffix = f["type"], ""
         while tt and tt.get("name") is None:
-            k = "[]" if tt.get("kind") == "LIST" else k
+            suffix = "[]" if tt.get("kind") == "LIST" else suffix
             tt = tt.get("ofType") or {}
-        print(f"  {f['name']}: {tt.get('name')}{k}")
+        print(f"  {f['name']}: {tt.get('name')}{suffix}")
     for f in t.get("inputFields") or []:
         print(f"  {f['name']}")
     for e in t.get("enumValues") or []:
@@ -204,14 +243,23 @@ def cmd_schema(c: ZerezClient, a: argparse.Namespace) -> int:
     return 0
 
 
+Command = Callable[[ZerezClient, argparse.Namespace], int]
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="zerez", description="Abfragen an das ZEREZ-Register (zerez.net)")
-    p.add_argument("--base-url", default=DEFAULT_BASE_URL, help="GraphQL-Gateway (Standard: Produktion)")
+    p = argparse.ArgumentParser(
+        prog="zerez", description="Abfragen an das ZEREZ-Register (zerez.net)"
+    )
+    p.add_argument(
+        "--base-url", default=DEFAULT_BASE_URL, help="GraphQL-Gateway (Standard: Produktion)"
+    )
     p.add_argument("--json", action="store_true", help="Ausgabe als JSON")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("search", help="Einheiten suchen (Übersichtstabelle)")
-    s.add_argument("text", nargs="?", help="Freitext: Modell, Hersteller, ZEREZ-ID, Zertifikatsnummer")
+    s.add_argument(
+        "text", nargs="?", help="Freitext: Modell, Hersteller, ZEREZ-ID, Zertifikatsnummer"
+    )
     s.add_argument("--code", help="ZEREZ-ID der Einheit oder Präfix (z. B. Zertifikatscode)")
     s.add_argument("--model", help="Typ/Modell enthält …")
     s.add_argument("--manufacturer", "-m", help="Hersteller enthält …")
@@ -220,8 +268,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--energy", type=str.upper, choices=PRIMARY_ENERGY_SOURCES, help="Primärenergie")
     s.add_argument("--norm", help="Norm enthält … (z. B. 4105)")
     s.add_argument("--status", help="Zertifikatstatus enthält … (z. B. Valid)")
-    s.add_argument("--min-power", type=float, help="max. Wirkleistung ≥ Wert")
-    s.add_argument("--max-power", type=float, help="max. Wirkleistung ≤ Wert")
+    s.add_argument("--min-power", type=float, help="max. Wirkleistung ≥ Wert [kW]")
+    s.add_argument("--max-power", type=float, help="max. Wirkleistung ≤ Wert [kW]")
     s.add_argument("--where", help="Zusätzlicher Filter als JSON (UnitOverviewFilterInput)")
     s.add_argument("--sort", help="Sortierfeld (Standard: modifiedAt absteigend)")
     s.add_argument("--desc", action="store_true", help="absteigend sortieren")
@@ -258,16 +306,16 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
-    # --json auch nach dem Unterkommando erlauben
-    argv = list(sys.argv[1:] if argv is None else argv)
-    want_json = "--json" in argv
-    argv = [x for x in argv if x != "--json"]
-    args = build_parser().parse_args(argv)
+def main(argv: Sequence[str] | None = None) -> int:
+    # Accept --json anywhere, also after the subcommand.
+    args_in = list(sys.argv[1:] if argv is None else argv)
+    want_json = "--json" in args_in
+    args = build_parser().parse_args([x for x in args_in if x != "--json"])
     args.json = want_json
+    func: Command = args.func
     try:
         with ZerezClient(base_url=args.base_url) as c:
-            return args.func(c, args)
+            return func(c, args)
     except ZerezError as e:
         print(f"Fehler: {e}", file=sys.stderr)
         return 2

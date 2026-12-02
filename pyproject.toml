@@ -1,40 +1,103 @@
-[build-system]
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
-
 [project]
 name = "zerez-client"
 version = "0.1.0"
-description = "Python-Client und CLI für das ZEREZ-Register (Einheiten- und Komponentenzertifikate, zerez.net)"
+description = "Python client and CLI for ZEREZ, the German central register of unit and component certificates (zerez.net)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "the78mole" }]
-keywords = ["zerez", "vde-ar-n-4105", "vde-ar-n-4110", "certificates", "energy", "graphql", "mcp"]
+authors = [{ name = "Daniel Glaser" }]
+keywords = [
+    "zerez", "vde-ar-n-4105", "vde-ar-n-4110", "vde-ar-n-4120", "unit-certificate",
+    "inverter", "grid-code", "graphql", "mcp",
+]
 classifiers = [
-  "Programming Language :: Python :: 3",
-  "Operating System :: OS Independent",
-  "Intended Audience :: Developers",
-  "Topic :: Scientific/Engineering",
-  "Natural Language :: German",
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Natural Language :: German",
+    "Natural Language :: English",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
 ]
 dependencies = ["httpx>=0.27"]
 
-[dependency-groups]
-dev = ["pytest>=8", "respx>=0.21"]
-
 [project.urls]
 Homepage = "https://github.com/the78mole/zerez-mcp"
+Source = "https://github.com/the78mole/zerez-mcp"
 Issues = "https://github.com/the78mole/zerez-mcp/issues"
+Changelog = "https://github.com/the78mole/zerez-mcp/releases"
 
 [project.scripts]
 zerez = "zerez.cli:main"
 
+[dependency-groups]
+dev = [
+    "mypy>=1.18",
+    "pre-commit>=4.3",
+    "pytest>=8.4",
+    "pytest-cov>=7.0",
+    "respx>=0.21",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/zerez"]
 
+[tool.hatch.build.targets.sdist]
+include = ["src/zerez", "tests", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "DTZ"]
+
+[tool.ruff.lint.per-file-ignores]
+# GraphQL documents: long selection sets read better on one line than wrapped.
+"src/zerez/queries.py" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["zerez"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+mypy_path = ["src"]
+explicit_package_bases = true
+files = ["src", "tests"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["live: Tests gegen das echte ZEREZ-Backend (mit -m live ausführen)"]
-addopts = "-m 'not live'"
+addopts = ["-ra", "-m", "not live"]
+filterwarnings = [
+    "error::DeprecationWarning",
+    "error::FutureWarning",
+]
+markers = [
+    "live: queries the real ZEREZ backend (run with -m live)",
+]
+
+[tool.coverage.run]
+source = ["zerez"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
