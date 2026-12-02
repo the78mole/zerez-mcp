@@ -48,7 +48,7 @@ The PyPI package is `zerez-client`, the Python module `zerez`, the command `zere
 The CLI output is German, like the labels on zerez.net.
 
 ```bash
-zerez search "SUN-5K"                                  # free text
+zerez search Multiplus 5000                            # keywords, all must match
 zerez search -m SMA --category INVERTER --norm 4105 --take 50
 zerez search --energy PV_WITH_STORAGE --min-power 3 --max-power 10
 zerez unit ZE-KAXY-Z16S-0001                           # overview and technical data

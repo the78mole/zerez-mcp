@@ -9,5 +9,5 @@ The project follows [Semantic Versioning](https://semver.org/) and uses
 ## Unreleased
 
 - Python client (`zerez.ZerezClient`) and CLI (`zerez`) for the public ZEREZ GraphQL backend:
-  unit search, unit details with technical data, certificates with revision chain, norms,
+  unit search with several keywords (AND), unit details with technical data, certificates with revision chain, norms,
   document download, raw GraphQL and schema introspection.

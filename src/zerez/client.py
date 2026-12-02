@@ -10,6 +10,7 @@ The library has no CLI code in it, so it can back an MCP server directly.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -107,6 +108,26 @@ def _unwrap(t: JSON) -> tuple[str | None, str | None, bool]:
     return t.get("name"), t.get("kind"), is_list
 
 
+def split_keywords(text: str | Sequence[str] | None) -> list[str]:
+    """Split search text into keywords at whitespace, dropping empty ones."""
+    if not text:
+        return []
+    parts = [text] if isinstance(text, str) else list(text)
+    return [term for part in parts for term in part.split()]
+
+
+def _keyword_condition(term: str) -> JSON:
+    """Filter matching one keyword in any of the searchable text fields."""
+    return {
+        "or": [
+            {"modelName": {"contains": term}},
+            {"certificateHolderName": {"contains": term}},
+            {"unitCode": {"contains": term.upper()}},
+            {"certificateNumber": {"contains": term}},
+        ]
+    }
+
+
 class ZerezClient:
     """Synchronous client for the ZEREZ GraphQL backend."""
 
@@ -194,7 +215,7 @@ class ZerezClient:
     def search_units(
         self,
         *,
-        text: str | None = None,
+        text: str | Sequence[str] | None = None,
         unit_code: str | None = None,
         model: str | None = None,
         manufacturer: str | None = None,
@@ -215,21 +236,13 @@ class ZerezClient:
 
         All text filters are substring matches (``contains``) except ``unit_code``, which is an
         exact match for a unit ZEREZ ID and a prefix match otherwise (e.g. a certificate code).
-        ``text`` searches model, manufacturer, ZEREZ ID and certificate number at once.
+        ``text`` is split into keywords at whitespace (a list of keywords works as well). Each
+        keyword must appear in the model, manufacturer, ZEREZ ID or certificate number; all
+        keywords must match (AND). Matching is case-insensitive.
         Power values are in kW.
         """
         conds: list[JSON] = []
-        if text:
-            conds.append(
-                {
-                    "or": [
-                        {"modelName": {"contains": text}},
-                        {"certificateHolderName": {"contains": text}},
-                        {"unitCode": {"contains": text.upper()}},
-                        {"certificateNumber": {"contains": text}},
-                    ]
-                }
-            )
+        conds.extend(_keyword_condition(term) for term in split_keywords(text))
         if unit_code:
             code = unit_code.strip().upper()
             op = "eq" if UNIT_CODE_RE.match(code) else "startsWith"

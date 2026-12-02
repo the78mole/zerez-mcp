@@ -4,7 +4,7 @@ The user-facing output and help texts are German, matching the labels on zerez.n
 
 Examples::
 
-    zerez search "SUN-5K"
+    zerez search Multiplus 5000
     zerez search --manufacturer SMA --category INVERTER --take 50
     zerez unit ZE-KAXY-Z16S-0001
     zerez cert ZE-KAXY-Z16S
@@ -258,7 +258,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("search", help="Einheiten suchen (Übersichtstabelle)")
     s.add_argument(
-        "text", nargs="?", help="Freitext: Modell, Hersteller, ZEREZ-ID, Zertifikatsnummer"
+        "text",
+        nargs="*",
+        help="Suchbegriffe, alle müssen passen (UND): Modell, Hersteller, ZEREZ-ID, "
+        "Zertifikatsnummer, z. B. 'Multiplus 5000'",
     )
     s.add_argument("--code", help="ZEREZ-ID der Einheit oder Präfix (z. B. Zertifikatscode)")
     s.add_argument("--model", help="Typ/Modell enthält …")
