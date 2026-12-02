@@ -12,11 +12,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from pydantic import Field
-
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from . import __version__
 from .client import CATEGORIES, JSON, PRIMARY_ENERGY_SOURCES, ZerezClient, ZerezError
