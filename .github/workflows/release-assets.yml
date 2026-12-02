@@ -1,0 +1,60 @@
+name: Attach release assets
+
+# Attaches the wheel and sdist of a version that is already on PyPI, plus SHA256SUMS, to its
+# GitHub Release. The files are downloaded from PyPI, so they are byte-identical to the published
+# ones. pypi.yml attaches the files itself; this workflow is for releases created by hand.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  attach:
+    name: Attach PyPI files to the release
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write # upload release assets
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Download the files from PyPI
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          mkdir dist
+          # The upload of a fresh release may still be running; wait up to 20 minutes.
+          for _ in $(seq 1 40); do
+            if curl -fsS "https://pypi.org/pypi/zerez-client/$version/json" -o release.json; then
+              break
+            fi
+            sleep 30
+          done
+          test -s release.json
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import urllib.request
+
+          urls = json.loads(pathlib.Path("release.json").read_text())["urls"]
+          assert urls, "no files on PyPI"
+          for f in urls:
+              data = urllib.request.urlopen(f["url"]).read()
+              assert hashlib.sha256(data).hexdigest() == f["digests"]["sha256"], f["filename"]
+              pathlib.Path("dist", f["filename"]).write_bytes(data)
+              print(f["filename"])
+          PY
+          (cd dist && sha256sum -- * > SHA256SUMS)
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" dist/* --clobber

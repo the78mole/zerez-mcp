@@ -5,7 +5,7 @@
     "helpers:pinGitHubActionDigests"
   ],
   "description": [
-    "No automerge: releases to PyPI are cut deliberately, so each dependency update must be merged deliberately.",
+    "No automerge: every commit on main is released to PyPI, so each dependency update must be merged deliberately.",
     "Lockfile maintenance runs monthly and is never merged automatically; lockfile-only changes do not affect users of the package."
   ],
   "dependencyDashboard": true,

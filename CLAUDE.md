@@ -19,9 +19,11 @@ built on the official `mcp` SDK 2.x (`MCPServer`, not FastMCP), as the optional 
   Renovate keeps both current. Look up current versions before adding an action, never copy them
   from memory.
 - **Commits:** Conventional Commits with `Signed-off-by` (`git commit -s`).
-- **Releases:** Only by hand. A published GitHub Release `vX.Y.Z` triggers `pypi.yml` (Trusted
-  Publisher registered for `pypi.yml`, environment `pypi`). Never create a release unless the user
-  asks for it.
+- **Releases:** Every commit on `main` is a release: `pypi.yml` calculates the version from the
+  subject (`feat:` minor, `!` major, else patch) with paulhatch/semantic-version, runs CI,
+  publishes to PyPI with Trusted Publishing (environment `pypi`) and creates the GitHub Release.
+  Treat a merge to `main` as a publication. The publish job must stay in `pypi.yml` (OIDC does not
+  work from a reusable workflow). Renovate must never automerge.
 - **Structure:** `client.py` (library, no CLI code), `queries.py` (GraphQL documents), `cli.py`
   (argparse CLI), `mcp_server.py` (MCP tools, read-only; never import `mcp` outside it). Tools map
   1:1 to library methods; raw GraphQL is not exposed as a tool.
