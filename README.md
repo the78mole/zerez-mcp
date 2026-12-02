@@ -17,8 +17,7 @@ and component certificates (*Zentrales Register für Einheiten- und Komponentenz
 certificate, grid codes and technical data (power, currents, short-circuit and flicker values),
 or search the register by manufacturer, model, category, energy source or power.
 
-The library is kept separate from the CLI so that it can back an MCP server, the next step of this
-project.
+The same calls are available as an **MCP server** for assistants such as Claude (stdio, see below).
 
 - **Search units** like the table on zerez.net (`search_units`), with text, category, energy
   source, norm, status and power filters, or a raw GraphQL filter.
@@ -72,6 +71,48 @@ with ZerezClient() as z:
     unit = z.get_unit("ZE-KAXY-Z16S-0001")      # {"overview": ..., "technical": ...}
     certs = z.get_certificates("ZE-KAXY-Z16S")
 ```
+
+## MCP server
+
+The package contains an [MCP](https://modelcontextprotocol.io) server, so that assistants such as
+Claude can query the register. It runs over **stdio** and needs the optional dependency `mcp`:
+
+```bash
+uv tool install 'zerez-client[mcp]'
+zerez mcp                     # or: zerez-mcp
+```
+
+Claude Code:
+
+```bash
+claude mcp add zerez -- uvx --from 'zerez-client[mcp]' zerez-mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "zerez": {
+      "command": "uvx",
+      "args": ["--from", "zerez-client[mcp]", "zerez-mcp"]
+    }
+  }
+}
+```
+
+All tools are read-only:
+
+| Tool | Purpose |
+| --- | --- |
+| `search_units` | search units by keywords (AND), manufacturer, model, category, energy source, grid code, status, power |
+| `get_unit` | overview and technical data of a unit by ZEREZ ID or UUID |
+| `get_certificates` | certificates with grid codes, software versions, documents and linked units |
+| `get_certificate_chain` | revision and extension chain of a certificate |
+| `get_document_links` | signed, short-lived download links of the certificate PDFs |
+| `list_norms` | grid codes known to the register |
+
+Raw GraphQL and schema introspection are not exposed as tools. An HTTP transport is planned.
 
 ## The ZEREZ backend
 

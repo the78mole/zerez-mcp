@@ -306,7 +306,23 @@ def build_parser() -> argparse.ArgumentParser:
     sc = sub.add_parser("schema", help="Schema-Typ per Introspection anzeigen")
     sc.add_argument("type", help="z. B. Unit, UnitOverview, Certificate, UnitOverviewFilterInput")
     sc.set_defaults(func=cmd_schema)
+    m = sub.add_parser("mcp", help="MCP-Server über stdio starten (benötigt zerez-client[mcp])")
+    m.set_defaults(func=None)
     return p
+
+
+def run_mcp() -> int:
+    """Start the MCP server on stdio; the optional dependency may be missing."""
+    try:
+        from .mcp_server import main as mcp_main
+    except ImportError:
+        print(
+            "Fehler: Der MCP-Server braucht das Extra 'mcp': uv tool install 'zerez-client[mcp]'",
+            file=sys.stderr,
+        )
+        return 2
+    mcp_main()
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -315,6 +331,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     want_json = "--json" in args_in
     args = build_parser().parse_args([x for x in args_in if x != "--json"])
     args.json = want_json
+    if args.cmd == "mcp":
+        return run_mcp()
     func: Command = args.func
     try:
         with ZerezClient(base_url=args.base_url) as c:

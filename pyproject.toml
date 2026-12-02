@@ -40,9 +40,16 @@ Changelog = "https://github.com/the78mole/zerez-mcp/releases"
 
 [project.scripts]
 zerez = "zerez.cli:main"
+zerez-mcp = "zerez.mcp_server:main"
+
+[project.optional-dependencies]
+mcp = [
+    "mcp>=2.3,<3",
+]
 
 [dependency-groups]
 dev = [
+    "mcp>=2.3,<3",
     "mypy>=1.18",
     "pre-commit>=4.3",
     "pytest>=8.4",

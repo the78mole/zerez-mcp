@@ -107,7 +107,13 @@ jobs:
           import zipfile
 
           names = set(zipfile.ZipFile(sys.argv[1]).namelist())
-          required = ["zerez/__init__.py", "zerez/client.py", "zerez/cli.py", "zerez/py.typed"]
+          required = [
+              "zerez/__init__.py",
+              "zerez/client.py",
+              "zerez/cli.py",
+              "zerez/mcp_server.py",
+              "zerez/py.typed",
+          ]
           missing = [n for n in required if n not in names]
           if missing:
               sys.exit(f"missing in wheel: {missing}")
